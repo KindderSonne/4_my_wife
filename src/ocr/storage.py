@@ -26,6 +26,14 @@ from .utils import atomic_write_text, read_json, sha256_file, utc_now, write_jso
 log = logging.getLogger(__name__)
 
 _RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
+_UNSAFE_FILENAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+
+
+def _safe_filename(name: str) -> str:
+    """Làm sạch tên file để ghi được trên mọi hệ điều hành (giữ chữ có dấu)."""
+    cleaned = _UNSAFE_FILENAME_RE.sub("_", name or "")
+    cleaned = re.sub(r"\s+", "_", cleaned).strip(" ._")
+    return cleaned or "file"
 
 
 def validate_run_id(run_id: str) -> str:
@@ -501,15 +509,30 @@ class Storage:
         written: dict[str, list[str]] = {"html": [], "json": [], "jsonl": [], "csv": []}
         doc_ids = [d["doc_id"] for d in self.list_run_docs(run_id)]
 
+        # Tên file xuất = tên file gốc (bỏ tiền tố doc_id/run_id).
+        # Nếu 2 tài liệu trong cùng run trùng tên gốc (ở thư mục con khác nhau) thì thêm _2, _3...
+        used_bases: set[str] = set()
+        entries: list[tuple[str, str, str]] = []  # (doc_id, base, raw_filename)
         for doc_id in doc_ids:
             doc = self.build_document(run_id, doc_id)
+            raw_name = Path(doc.get("filename") or doc_id).name
+            stem = Path(raw_name).stem or doc_id[:12]
+            base = stem
+            n = 2
+            while base in used_bases:
+                base = f"{stem}_{n}"
+                n += 1
+            used_bases.add(base)
+            entries.append((doc_id, base, raw_name))
+
+        for doc_id, base, _raw_name in entries:
             d = self.doc_dir(run_id, doc_id)
             if "html" in formats:
-                dst = out / f"{doc_id[:12]}_{Path(doc.get('filename') or doc_id).stem}.html"
+                dst = out / f"{base}.html"
                 shutil.copy2(d / "document.html", dst)
                 written["html"].append(str(dst))
             if "json" in formats:
-                dst = out / f"{doc_id[:12]}_{Path(doc.get('filename') or doc_id).stem}.document.json"
+                dst = out / f"{base}.document.json"
                 shutil.copy2(d / "document.json", dst)
                 written["json"].append(str(dst))
 
@@ -523,9 +546,14 @@ class Storage:
         if "csv" in formats:
             csv_dir = out / "csv"
             csv_dir.mkdir(parents=True, exist_ok=True)
+            # Giữ tên gốc kèm đuôi file (vd purchase_order_vi.pdf_p1_p1_t1.csv)
+            prefix_by_doc = {
+                doc_id: f"{base}{Path(raw_name).suffix}" for doc_id, base, raw_name in entries
+            }
             for row in self.iter_tables(run_id):
-                name = f"{row['doc_id'][:12]}_{row['filename']}_p{row['page']}_{row['table_id']}.csv"
-                path = csv_dir / re.sub(r"[^A-Za-z0-9._-]+", "_", name)
+                prefix = prefix_by_doc.get(row["doc_id"], row["doc_id"][:12])
+                name = f"{prefix}_p{row['page']}_{row['table_id']}.csv"
+                path = csv_dir / _safe_filename(name)
                 with open(path, "w", encoding="utf-8-sig", newline="") as f:
                     w = csv.writer(f)
                     w.writerow(row["headers"])

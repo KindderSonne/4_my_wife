@@ -46,6 +46,9 @@ def test_each_model_block_uses_shared_venv_and_has_viewer():
         assert len(start) == 1, f"thiếu cell BLOCK {tag}1"
         assert "ensure_vllm_env()" in start[0]
         assert "start_vllm(" in start[0]
+        # vLLM 0.22.1: model truyền positional, không dùng --model / --disable-log-requests
+        assert '"--model"' not in start[0]
+        assert "--disable-log-requests" not in start[0]
         assert any(f"BLOCK {tag}2 —" in c for c in cells), f"thiếu cell BLOCK {tag}2"
         export = [c for c in cells if f"BLOCK {tag}3 —" in c]
         assert export and "view_run(" in export[0], f"BLOCK {tag}3 phải gọi view_run"
@@ -53,6 +56,11 @@ def test_each_model_block_uses_shared_venv_and_has_viewer():
     assert len(re.findall(r"view_run\(", joined)) >= 5  # 4 block + 1 hướng dẫn ở BLOCK D
     assert 'run_cli("classify"' in joined
     assert "OCR_VLLM_VERSION" in joined
+    assert "--disable-log-requests" not in joined
+    # "--model" chỉ còn dùng cho CLI ocr.cli run, không dùng cho vllm serve
+    start_cells = [c for c in cells if re.search(r"BLOCK [ABFG]1 —", c)]
+    assert len(start_cells) == 4
+    assert all('"--model"' not in c for c in start_cells)
 
 
 def test_vllm_env_script_and_prompt_rules():

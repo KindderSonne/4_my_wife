@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -136,6 +137,20 @@ def test_rebuild_index_and_export(tmp_path: Path, samples: Path):
     assert len(res["files"]["json"]) == 3
     assert len(res["files"]["jsonl"]) == 1
     assert len(res["files"]["csv"]) == 4
+    # Tên file xuất = tên file gốc, KHÔNG có tiền tố doc_id/run_id
+    assert sorted(Path(p).name for p in res["files"]["html"]) == [
+        "contract_native.html",
+        "invoice_image.html",
+        "invoice_scan.html",
+    ]
+    assert sorted(Path(p).name for p in res["files"]["json"]) == [
+        "contract_native.document.json",
+        "invoice_image.document.json",
+        "invoice_scan.document.json",
+    ]
+    csv_names = sorted(Path(p).name for p in res["files"]["csv"])
+    assert "invoice_scan.pdf_p1_p1_t1.csv" in csv_names
+    assert all(not re.match(r"^[0-9a-f]{12}_", n) for n in csv_names)
     jsonl = Path(res["files"]["jsonl"][0]).read_text(encoding="utf-8").strip().splitlines()
     rows = [json.loads(x) for x in jsonl]
     assert len(rows) == 4
@@ -147,6 +162,31 @@ def test_rebuild_index_and_export(tmp_path: Path, samples: Path):
     st = storage.status("export-run")
     assert len(st) == 1
     assert sum(d["pages_done"] for d in st[0]["docs"]) == 4
+    storage.close()
+
+
+def test_export_same_original_filename_gets_unique_suffix(tmp_path: Path):
+    a = tmp_path / "a"
+    b = tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    make_invoice_image(a / "hoa_don.png", width=1240, height=1754)
+    make_invoice_image(b / "hoa_don.png", width=1000, height=1400)
+
+    data = tmp_path / "data"
+    storage, stats = _run(data, [a / "hoa_don.png", b / "hoa_don.png"], "dup-run")
+    assert stats["pages_done"] == 2
+    out = tmp_path / "out"
+    res = storage.export_run("dup-run", out, formats=["html", "json", "csv"])
+    assert sorted(Path(p).name for p in res["files"]["html"]) == ["hoa_don.html", "hoa_don_2.html"]
+    assert sorted(Path(p).name for p in res["files"]["json"]) == [
+        "hoa_don.document.json",
+        "hoa_don_2.document.json",
+    ]
+    assert sorted(Path(p).name for p in res["files"]["csv"]) == [
+        "hoa_don.png_p1_p1_t1.csv",
+        "hoa_don_2.png_p1_p1_t1.csv",
+    ]
     storage.close()
 
 

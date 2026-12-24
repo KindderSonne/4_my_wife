@@ -89,15 +89,17 @@ Sau khi export (A3/B3/F3/G3 hoặc **BLOCK D** để xem `status` và xuất t�
 MyDrive/ocr_data/
   inbox/                                  # file đầu vào
   exports/<run-id>/
-    <doc>_<ten>.html                      # toàn tài liệu dạng HTML (bảng <table>)
-    <doc>_<ten>.document.json             # JSON tổng hợp từng trang + bbox
+    <ten>.html                            # toàn tài liệu dạng HTML, tên = tên file gốc (bỏ tiền tố hash)
+    <ten>.document.json                   # JSON tổng hợp từng trang + bbox
     <run-id>.tables.jsonl                 # mỗi dòng 1 bảng (headers, rows)
-    csv/<doc>_p1_p1_t1.csv                # mỗi bảng 1 file CSV
+    csv/<tên-file-gốc>.pdf_p1_p1_t1.csv   # mỗi bảng 1 file CSV, giữ tên file gốc
   runs/<run-id>/docs/<doc_id>/
     pages/p0001.html, p0001.json          # HTML + rows_json từng trang
     raw/p0001.txt                         # output thô của VLM
     document.html, document.json
 ```
+
+> Tên file export: `purchase_order_vi.pdf` → `purchase_order_vi.html`, `purchase_order_vi.document.json`, `csv/purchase_order_vi.pdf_p1_p1_t1.csv` (không còn tiền tố 12 ký tự hash). Nếu 2 file trong cùng run trùng tên gốc thì file sau thêm `_2`, `_3`... để không ghi đè.
 
 ### 7. Colab bị ngắt giữa chừng → resume
 
