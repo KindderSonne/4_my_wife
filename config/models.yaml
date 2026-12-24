@@ -1,0 +1,33 @@
+# Danh sách model dùng trong pipeline.
+# base_url có thể bị ghi đè bởi biến môi trường OCR_MODEL_BASE_URL.
+# model_name phải khớp --served-model-name khi khởi động vLLM (xem notebooks/colab_free_ocr.ipynb).
+
+models:
+  qwen3-vl-8b-int4:
+    backend: vllm_openai
+    model_name: qwen3-vl-8b-int4
+    base_url: http://127.0.0.1:8000/v1
+    api_key: EMPTY
+    prompt: full_page_html_v1
+    max_tokens: 6144
+    temperature: 0.0
+    top_p: 0.9
+    timeout_s: 900
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false
+
+  paddleocr-vl-1.5:
+    backend: paddleocr_vl
+    model_name: paddleocr-vl-1.5
+    base_url: http://127.0.0.1:8000/v1
+    api_key: EMPTY
+    prompt: paddle_ocr_v1
+    max_tokens: 6144
+    temperature: 0.0
+    timeout_s: 900
+
+  mock:
+    backend: mock
+    model_name: mock
+    prompt: full_page_html_v1

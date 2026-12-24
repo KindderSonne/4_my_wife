@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Dữ liệu tài liệu (hợp đồng, hoá đơn) KHÔNG bao giờ commit lên git
+data/
+index.db
+exports/
+*.log

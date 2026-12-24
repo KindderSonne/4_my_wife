@@ -1,0 +1,36 @@
+# Định tuyến từng trang tới model/prompt/DPI phù hợp.
+# Thứ tự ưu tiên: route đầu tiên khớp match sẽ được dùng.
+# match hỗ trợ: source_type (scan|native|hybrid), has_table_hint (true|false).
+# Chưa biết model nào tốt hơn cho từng loại -> xem bench/ và cập nhật file này sau khi benchmark.
+
+routes:
+  - name: scan_invoice_table
+    match:
+      source_type: [scan]
+    model: paddleocr-vl-1.5
+    prompt: paddle_ocr_v1
+    dpi: 300
+    input_mode: image
+
+  - name: hybrid_doc
+    match:
+      source_type: [hybrid]
+    model: qwen3-vl-8b-int4
+    prompt: full_page_html_v1
+    dpi: 250
+    input_mode: image+text
+
+  - name: native_contract
+    match:
+      source_type: [native]
+    model: qwen3-vl-8b-int4
+    prompt: full_page_html_v1
+    dpi: 200
+    input_mode: image+text
+
+  - name: fallback
+    match: {}
+    model: qwen3-vl-8b-int4
+    prompt: full_page_html_v1
+    dpi: 200
+    input_mode: image
