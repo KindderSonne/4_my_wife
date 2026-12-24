@@ -27,6 +27,31 @@ models:
     temperature: 0.0
     timeout_s: 900
 
+  paddleocr-vl-1.8:
+    backend: paddleocr_vl
+    model_name: paddleocr-vl-1.8
+    base_url: http://127.0.0.1:8000/v1
+    api_key: EMPTY
+    prompt: paddle_ocr_v1
+    max_tokens: 6144
+    temperature: 0.0
+    timeout_s: 900
+
+  # OvisOCR3: 0.8B, dựa trên Qwen3.5-0.8B, xuất Markdown + HTML table.
+  # Model card yêu cầu vLLM 0.22.1 (notebook cài đúng phiên bản này trong BLOCK F).
+  ovisocr3:
+    backend: vllm_openai
+    model_name: ovisocr3
+    base_url: http://127.0.0.1:8000/v1
+    api_key: EMPTY
+    prompt: ovisocr3_document_markdown_v1
+    max_tokens: 8192
+    temperature: 0.0
+    timeout_s: 900
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false
+
   mock:
     backend: mock
     model_name: mock

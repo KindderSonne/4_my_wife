@@ -18,7 +18,9 @@ PDF/ảnh → [classify từng trang] → [router routing.yaml] → render PNG (
 - **Routing** (`config/routing.yaml`): chọn `model`, `prompt`, `dpi`, `input_mode` (`image` / `image+text`) theo loại trang. Có thể ép model/prompt/dpi bằng CLI. Mapping model theo loại trang là **giả thuyết ban đầu**, sẽ tinh chỉnh sau khi benchmark bằng `bench/run_benchmark.py`.
 - **Model adapter** (`src/ocr/models/`): tất cả gọi chung endpoint vLLM OpenAI-compatible:
   - `paddleocr-vl-1.5` → `PaddlePaddle/PaddleOCR-VL-1.5`, prompt `OCR:`, phù hợp scan/hoá đơn nhiều bảng.
+  - `paddleocr-vl-1.8` → `PaddlePaddle/PaddleOCR-VL-1.8`, prompt `OCR:` (model card dùng vLLM 0.19.0).
   - `qwen3-vl-8b-int4` → `cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit` (~6–8GB VRAM), prompt `full_page_html_v1`, phù hợp native/hybrid/hợp đồng.
+  - `ovisocr3` → `ATH-MaaS/OvisOCR3` (0.8B, nền Qwen3.5-0.8B), prompt `document_markdown` (Markdown + bảng HTML, model card dùng vLLM 0.22.1 + `gdn_prefill_backend=triton`).
   - `mock` → adapter giả để test toàn bộ pipeline trên CPU, không cần GPU.
 - **Đầu ra mỗi trang** (`schema_version: 1`): `html` (tài liệu dạng HTML giữ thứ tự đọc, bảng `<table>` có `colspan/rowspan`) + `rows_json` (mỗi bảng: `table_id`, `bbox`, `n_rows`, `n_cols`, `headers`, `rows`, `cells` có rowspan/colspan, `warnings`).
 
@@ -26,9 +28,11 @@ PDF/ảnh → [classify từng trang] → [router routing.yaml] → render PNG (
 
 1. Mở `notebooks/colab_free_ocr.ipynb` trên Colab (hoặc tải lên), chọn `Runtime → Change runtime type → T4 GPU`.
 2. Chạy **BLOCK 0** (mount Drive, clone repo, cài `requirements.txt`, tạo hàm tiện ích).
-3. Chọn **một** session model:
+3. Chọn **một** session model (mỗi session chỉ nên chạy một model; đổi model thì `Runtime → Restart session` rồi chạy lại BLOCK 0):
    - **BLOCK A**: Qwen3-VL-8B INT4 (A1 khởi động vLLM → A2 chạy OCR → A3 xem/xuất → A4 dừng server).
    - **BLOCK B**: PaddleOCR-VL 1.5 (B1 → B2 → B3 → B4).
+   - **BLOCK F**: OvisOCR3 — tự cài `vllm==0.22.1`, chạy `--gdn-prefill-backend triton` (F1 → F2 → F3 → F4).
+   - **BLOCK G**: PaddleOCR-VL 1.8 — tự cài `vllm==0.19.0` (G1 → G2 → G3 → G4).
    - Mỗi block tự dừng server cũ và tự cài `vllm` nếu phiên chưa có; không cần chỉnh code.
 4. Đưa tài liệu vào `MyDrive/ocr_data/inbox` bằng **BLOCK C** (upload) hoặc copy tay; chạy **BLOCK E** nếu muốn sinh file mẫu thử ngay.
 5. Kết quả xuất trong `MyDrive/ocr_data/exports/<run-id>/`: `*.html`, `*.document.json`, `<run-id>.tables.jsonl`, `csv/*.csv`.
@@ -109,6 +113,17 @@ models:
     model_name: paddleocr-vl-1.5
     base_url: http://127.0.0.1:8000/v1
     prompt: paddle_ocr_v1
+  paddleocr-vl-1.8:
+    backend: paddleocr_vl
+    model_name: paddleocr-vl-1.8
+    prompt: paddle_ocr_v1
+  ovisocr3:
+    backend: vllm_openai
+    model_name: ovisocr3
+    prompt: ovisocr3_document_markdown_v1
+    max_tokens: 8192
+    extra_body:
+      chat_template_kwargs: {enable_thinking: false}
   mock:
     backend: mock
 ```
@@ -127,7 +142,19 @@ vllm serve cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit --served-model-name qwen3-vl-8
 vllm serve PaddlePaddle/PaddleOCR-VL-1.5 --served-model-name paddleocr-vl-1.5 \
   --trust-remote-code --dtype half --max-model-len 16384 --max-num-batched-tokens 16384 \
   --gpu-memory-utilization 0.90 --no-enable-prefix-caching --mm-processor-cache-gb 0 --port 8000
+
+# PaddleOCR-VL 1.8 (model card dùng vLLM 0.19.0)
+vllm serve PaddlePaddle/PaddleOCR-VL-1.8 --served-model-name paddleocr-vl-1.8 \
+  --trust-remote-code --dtype half --max-model-len 16384 --max-num-batched-tokens 16384 \
+  --gpu-memory-utilization 0.90 --no-enable-prefix-caching --mm-processor-cache-gb 0 --port 8000
+
+# OvisOCR3 (model card yêu cầu vLLM 0.22.1)
+vllm serve ATH-MaaS/OvisOCR3 --served-model-name ovisocr3 \
+  --trust-remote-code --dtype half --max-model-len 16384 --gpu-memory-utilization 0.80 \
+  --limit-mm-per-prompt '{"image": 1}' --gdn-prefill-backend triton --port 8000
 ```
+
+> Các phiên bản vLLM trong notebook (B: mới nhất, G: 0.19.0, F: 0.22.1) lấy theo model card tương ứng. Khi benchmark trên GPU khác T4 có thể bỏ `--dtype half` để dùng bfloat16 gốc.
 
 ## Benchmark chọn model theo loại trang
 
@@ -142,7 +169,9 @@ Chạy:
 ```bash
 PYTHONPATH=src python bench/run_benchmark.py --dataset bench/dataset --model mock          # thử luồng, không cần GPU
 PYTHONPATH=src python bench/run_benchmark.py --dataset bench/dataset --model paddleocr-vl-1.5
+PYTHONPATH=src python bench/run_benchmark.py --dataset bench/dataset --model paddleocr-vl-1.8
 PYTHONPATH=src python bench/run_benchmark.py --dataset bench/dataset --model qwen3-vl-8b-int4
+PYTHONPATH=src python bench/run_benchmark.py --dataset bench/dataset --model ovisocr3
 ```
 
 Metrics: `CER`, `WER` (text sau chuẩn hoá NFC), `table_cell_f1`, `table_row_exact`. Báo cáo lưu ở `data/benchmark/`. Từ kết quả benchmark, cập nhật `config/routing.yaml` để chọn model tốt nhất cho `scan` / `native` / `hybrid`.
@@ -150,7 +179,8 @@ Metrics: `CER`, `WER` (text sau chuẩn hoá NFC), `table_cell_f1`, `table_row_e
 ## Giới hạn & lưu ý
 
 - Qwen3-VL-8B AWQ 4-bit trên Colab T4 cần `--dtype half` (Turing không có bf16); nếu vLLM báo thiếu VRAM, giảm `--gpu-memory-utilization` hoặc `--max-model-len`, hoặc chỉ chạy PaddleOCR-VL 1.5.
-- Phiên bản vLLM cần hỗ trợ kiến trúc Qwen3-VL / PaddleOCR-VL 1.5; notebook cài `vllm` mới nhất. Nếu vừa cài vllm mà import lỗi, chọn `Runtime → Restart session` rồi chạy lại từ BLOCK 0.
+- Phiên bản vLLM cần hỗ trợ kiến trúc Qwen3-VL / PaddleOCR-VL / OvisOCR3; notebook cài đúng phiên bản gợi ý theo từng block. Nếu vừa cài vllm mà import lỗi, chọn `Runtime → Restart session` rồi chạy lại từ BLOCK 0.
+- OvisOCR3 xuất Markdown kèm bảng HTML và thẻ `<img src="images/bbox_...">`; `postprocess` đổi heading/đoạn văn Markdown thành HTML và parse bảng HTML thành `rows_json` như các model khác. Model card khuyến nghị vLLM 0.22.1 + `--gdn-prefill-backend triton`.
 - Chất lượng bảng phụ thuộc model/prompt/DPI; mọi bất thường (bảng rỗng, dòng lệch cột, output rỗng) đều được ghi vào `warnings` của trang để rà soát.
 - PaddleOCR-VL trả về markdown/HTML; `postprocess` tự chuyển bảng markdown pipe sang `<table>` rồi parse `rows_json` như nhau cho cả hai model.
 

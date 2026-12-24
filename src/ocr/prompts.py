@@ -36,6 +36,19 @@ Rules:
 PADDLE_OCR_SYSTEM = ""
 PADDLE_OCR_USER = "OCR:"
 
+# Nguyên văn prompts/document_markdown.txt của ATH-MaaS/OvisOCR3
+OVIS_DOCUMENT_MARKDOWN_SYSTEM = ""
+OVIS_DOCUMENT_MARKDOWN_USER = (
+    "Extract all readable content from the image in natural human reading order and output the result as a single "
+    "Markdown document. For charts or images, represent them using an HTML image tag: "
+    "<img src=\"images/bbox_{left}_{top}_{right}_{bottom}.jpg\" />, where left, top, right, bottom are bounding box "
+    "coordinates scaled to [0, 1000). Format formulas as LaTeX. Format tables as HTML: <table>...</table>. "
+    "Transcribe all other text as standard Markdown. Preserve the original text without translation or paraphrasing."
+)
+
+# Các prompt chỉ gửi ảnh + đúng 1 prompt tác vụ, không kèm system/reference text
+TASK_ONLY_PROMPTS = {"paddle_ocr_v1", "ovisocr3_document_markdown_v1"}
+
 
 PROMPTS: dict[str, PromptSpec] = {
     "full_page_html_v1": PromptSpec(
@@ -47,6 +60,11 @@ PROMPTS: dict[str, PromptSpec] = {
         name="paddle_ocr_v1",
         system=PADDLE_OCR_SYSTEM,
         user_template=PADDLE_OCR_USER,
+    ),
+    "ovisocr3_document_markdown_v1": PromptSpec(
+        name="ovisocr3_document_markdown_v1",
+        system=OVIS_DOCUMENT_MARKDOWN_SYSTEM,
+        user_template=OVIS_DOCUMENT_MARKDOWN_USER,
     ),
 }
 
@@ -67,7 +85,7 @@ def build_messages(prompt_name: str, text_hint: str = "", input_mode: str = "ima
     Ảnh thật được adapter chèn sau (data URL) để giữ module này thuần text.
     """
     spec = get_prompt(prompt_name)
-    if spec.name == "paddle_ocr_v1":
+    if spec.name in TASK_ONLY_PROMPTS:
         return [{"role": "user", "content": [{"type": "text", "text": spec.user_template}]}]
 
     reference_block = ""

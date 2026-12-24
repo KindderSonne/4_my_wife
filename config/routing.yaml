@@ -1,8 +1,15 @@
 # Định tuyến từng trang tới model/prompt/DPI phù hợp.
 # Thứ tự ưu tiên: route đầu tiên khớp match sẽ được dùng.
 # match hỗ trợ: source_type (scan|native|hybrid), has_table_hint (true|false).
-# Chưa biết model nào tốt hơn cho từng loại -> xem bench/ và cập nhật file này sau khi benchmark.
-
+# Các model có sẵn trong config/models.yaml:
+#   paddleocr-vl-1.5 | paddleocr-vl-1.8 | qwen3-vl-8b-int4 | ovisocr3 | mock
+# Chưa biết model nào tốt nhất cho từng loại trang -> benchmark bằng bench/run_benchmark.py
+# rồi đổi `model`/`prompt` bên dưới (hoặc ép bằng CLI: --model ovisocr3, --model paddleocr-vl-1.8).
+#
+# Ví dụ phương án thay thế cho route scan (đổi tay sau khi benchmark):
+#   model: paddleocr-vl-1.8   # prompt: paddle_ocr_v1   dpi: 300
+#   model: ovisocr3           # prompt: ovisocr3_document_markdown_v1   dpi: 300
+#   model: paddleocr-vl-1.5   # prompt: paddle_ocr_v1   dpi: 300
 routes:
   - name: scan_invoice_table
     match:
