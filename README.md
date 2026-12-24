@@ -24,20 +24,93 @@ PDF/ảnh → [classify từng trang] → [router routing.yaml] → render PNG (
   - `mock` → adapter giả để test toàn bộ pipeline trên CPU, không cần GPU.
 - **Đầu ra mỗi trang** (`schema_version: 1`): `html` (tài liệu dạng HTML giữ thứ tự đọc, bảng `<table>` có `colspan/rowspan`) + `rows_json` (mỗi bảng: `table_id`, `bbox`, `n_rows`, `n_cols`, `headers`, `rows`, `cells` có rowspan/colspan, `warnings`).
 
-## Chạy nhanh trên Google Colab (khuyến nghị)
+## Hướng dẫn chạy trên Google Colab (free T4)
 
-1. Mở `notebooks/colab_free_ocr.ipynb` trên Colab (hoặc tải lên), chọn `Runtime → Change runtime type → T4 GPU`.
-2. Chạy **BLOCK 0** (mount Drive, clone repo, cài `requirements.txt`, tạo hàm tiện ích).
-3. Chọn **một** session model (mỗi session chỉ nên chạy một model; đổi model thì `Runtime → Restart session` rồi chạy lại BLOCK 0):
-   - **BLOCK A**: Qwen3-VL-8B INT4 (A1 khởi động vLLM → A2 chạy OCR → A3 xem/xuất → A4 dừng server).
-   - **BLOCK B**: PaddleOCR-VL 1.5 (B1 → B2 → B3 → B4).
-   - **BLOCK F**: OvisOCR3 — tự cài `vllm==0.22.1`, chạy `--gdn-prefill-backend triton` (F1 → F2 → F3 → F4).
-   - **BLOCK G**: PaddleOCR-VL 1.8 — tự cài `vllm==0.19.0` (G1 → G2 → G3 → G4).
-   - Mỗi block tự dừng server cũ và tự cài `vllm` nếu phiên chưa có; không cần chỉnh code.
-4. Đưa tài liệu vào `MyDrive/ocr_data/inbox` bằng **BLOCK C** (upload) hoặc copy tay; chạy **BLOCK E** nếu muốn sinh file mẫu thử ngay.
-5. Kết quả xuất trong `MyDrive/ocr_data/exports/<run-id>/`: `*.html`, `*.document.json`, `<run-id>.tables.jsonl`, `csv/*.csv`.
+### 1. Mở notebook
 
-Chạy lại cell OCR sau khi Colab ngắt: trang nào đã xong sẽ được bỏ qua (resume theo từng trang).
+Mở trực tiếp từ GitHub bằng link Colab:
+
+```text
+https://colab.research.google.com/github/KindderSonne/4_my_wife/blob/main/notebooks/colab_free_ocr.ipynb
+```
+
+Hoặc mở Colab mới → `File → Open notebook → GitHub` → dán `KindderSonne/4_my_wife` → chọn `notebooks/colab_free_ocr.ipynb`. Cũng có thể tải file `notebooks/colab_free_ocr.ipynb` lên Colab thủ công.
+
+### 2. Bật GPU T4
+
+`Runtime → Change runtime type → Hardware accelerator: T4 GPU → Save`.
+Kiểm tra bằng `!nvidia-smi` (hoặc xem dòng `GPU:` sau khi chạy BLOCK 0). Colab free đôi khi hết T4, thử lại vài phút sau.
+
+### 3. Chạy BLOCK 0 — Chuẩn bị (1 lần mỗi session)
+
+Chạy cell **BLOCK 0 — CHUẨN BỊ**:
+- Cấp quyền truy cập Google Drive khi được hỏi (**Connect/Allow**).
+- Notebook tự clone repo public về `/content/4_my_wife`, cài `pymupdf`, `pillow`, `pyyaml`.
+- Tạo thư mục dữ liệu `MyDrive/ocr_data/{inbox,exports}` và các hàm khởi động/dừng vLLM.
+
+Khi thấy `Setup xong. DATA_DIR = ...` và dòng `GPU: Tesla T4 ...` là sẵn sàng.
+
+### 4. Nạp tài liệu vào hàng đợi
+
+Chọn một trong các cách:
+- **BLOCK C**: chạy cell, chọn file PDF/ảnh từ máy → lưu vào `MyDrive/ocr_data/inbox`.
+- Copy file trực tiếp trên Google Drive vào `MyDrive/ocr_data/inbox` (tiện khi upload nhiều file lớn).
+- **BLOCK E** (tuỳ chọn): sinh 3 file mẫu (hoá đơn scan PDF, ảnh hoá đơn PNG, hợp đồng native 2 trang) vào `inbox/` để thử ngay.
+
+### 5. Chạy một session model — chọn đúng 1 block
+
+Chỉ chạy **một** model cho mỗi session Colab. Mỗi block tự dừng server cũ, tự cài `vllm` và chạy theo thứ tự các cell:
+
+| Block | Model | VRAM | Run-id | Các cell |
+|---|---|---|---|---|
+| **BLOCK A** | Qwen3-VL-8B INT4 | ~6–8GB | `qwen3-vl-8b-int4` | A1 khởi động → A2 OCR → A3 xem/xuất → A4 dừng |
+| **BLOCK B** | PaddleOCR-VL 1.5 (0.9B) | nhẹ | `paddleocr-vl-1.5` | B1 → B2 → B3 → B4 |
+| **BLOCK F** | OvisOCR3 (0.8B, vLLM 0.22.1) | nhẹ | `ovisocr3` | F1 → F2 → F3 → F4 |
+| **BLOCK G** | PaddleOCR-VL 1.8 (0.9B, vLLM 0.19.0) | nhẹ | `paddleocr-vl-1.8` | G1 → G2 → G3 → G4 |
+
+Ví dụ chạy Qwen3-VL-8B INT4:
+1. **A1**: cài `vllm` (lần đầu 3–8 phút) + tải model (~6–8 phút). Chờ đến dòng `Server sẵn sàng sau ...s. model: ['qwen3-vl-8b-int4']`. Log ở `/content/vllm_server.log`.
+2. **A2**: chạy OCR toàn bộ file trong `inbox/`. Theo dõi từng dòng `trang x/y OK ...`; cuối cell có `=== TỔNG KẾT ===`.
+3. **A3**: xem `status` và xuất kết quả vào `MyDrive/ocr_data/exports/qwen3-vl-8b-int4/`.
+4. **A4**: dừng server (giải phóng VRAM).
+
+Muốn chạy model khác: `Runtime → Restart session` → chạy lại **BLOCK 0** → chạy block model mới (ví dụ BLOCK F hoặc G). Cần Restart session vì các block dùng phiên bản vLLM khác nhau (B: mới nhất, F: 0.22.1, G: 0.19.0).
+
+### 6. Kết quả nằm ở đâu
+
+Sau khi export (A3/B3/F3/G3 hoặc **BLOCK D** để xem `status` và xuất tất cả run):
+
+```text
+MyDrive/ocr_data/
+  inbox/                                  # file đầu vào
+  exports/<run-id>/
+    <doc>_<ten>.html                      # toàn tài liệu dạng HTML (bảng <table>)
+    <doc>_<ten>.document.json             # JSON tổng hợp từng trang + bbox
+    <run-id>.tables.jsonl                 # mỗi dòng 1 bảng (headers, rows)
+    csv/<doc>_p1_p1_t1.csv                # mỗi bảng 1 file CSV
+  runs/<run-id>/docs/<doc_id>/
+    pages/p0001.html, p0001.json          # HTML + rows_json từng trang
+    raw/p0001.txt                         # output thô của VLM
+    document.html, document.json
+```
+
+### 7. Colab bị ngắt giữa chừng → resume
+
+Colab free có thể ngắt sau vài giờ hoặc khi idle:
+1. Mở session Colab mới → chạy lại **BLOCK 0**.
+2. Chạy lại block model cũ: cell khởi động server (A1/B1/F1/G1) rồi cell OCR (A2/B2/F2/G2).
+3. Các trang đã có kết quả trên Drive sẽ được **bỏ qua tự động**; chỉ trang còn thiếu được xử lý tiếp. Dữ liệu không mất.
+
+Có thể chạy lại cell OCR bao nhiêu lần cũng được, kể cả khi không ngắt.
+
+### 8. Lỗi thường gặp
+
+- **Không thấy GPU / T4**: kiểm tra `Runtime → Change runtime type`; Colab free đôi khi hết T4, thử lại sau.
+- **Chờ vLLM quá lâu**: lần đầu đang tải weights; xem log bằng `!tail -n 60 /content/vllm_server.log`.
+- **Thiếu VRAM (Qwen3-VL)**: giảm `--workers` trong cell A2 xuống `1`, hoặc dùng BLOCK B/F/G (model 0.8–0.9B rất nhẹ), hoặc `Runtime → Restart session` rồi chạy lại A1.
+- **Vừa cài vllm xong báo lỗi import**: `Runtime → Restart session` rồi chạy lại BLOCK 0 + block model.
+- **Trang có cảnh báo**: xem `warnings` trong `p0001.json` hoặc dòng `cảnh báo` ở `status`; thường gặp khi output rỗng, bảng lệch cột.
+- **Muốn chạy model theo routing tự động** (sau khi benchmark): sửa `config/routing.yaml`, rồi trong cell OCR đổi `--model` thành `auto`.
 
 ## Chạy local / test không cần GPU
 
