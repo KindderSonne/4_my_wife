@@ -16,6 +16,13 @@ def test_all_model_options_declared():
     assert models["paddleocr-vl-1.8"]["model_name"] == "paddleocr-vl-1.8"
     assert models["paddleocr-vl-1.8"]["backend"] == "paddleocr_vl"
     assert models["paddleocr-vl-1.8"]["prompt"] == "paddle_ocr_v1"
+    # Cả PaddleOCR-VL 1.5 và 1.8 dùng chung prompt có yêu cầu bảng HTML, đủ token cho bảng
+    for mid in ("paddleocr-vl-1.5", "paddleocr-vl-1.8"):
+        assert models[mid]["prompt"] == "paddle_ocr_v1"
+        assert models[mid]["max_tokens"] >= 8192
+    paddle_prompt = get_prompt("paddle_ocr_v1").user_template
+    assert paddle_prompt.startswith("OCR:")
+    assert "<table>" in paddle_prompt and "rowspan" in paddle_prompt
     # Mọi prompt khai báo cho model đều tồn tại
     for mid, cfg in models.items():
         if cfg.get("prompt"):

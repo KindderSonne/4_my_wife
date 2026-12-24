@@ -94,10 +94,12 @@ def test_paddle_prompt_has_no_reference_block(server, tmp_path):
     resp = adapter.generate(_req(tmp_path, prompt="paddle_ocr_v1", text_hint="ignored", mode="image+text"))
     assert "<table>" in resp.raw_text
     body = _Handler.requests_seen[0]["body"]
-    # PaddleOCR-VL: ảnh đứng trước, text prompt ngắn "OCR:"
+    # PaddleOCR-VL: ảnh đứng trước, text prompt bắt đầu bằng "OCR:" kèm yêu cầu bảng HTML
     parts = body["messages"][0]["content"]
     assert parts[0]["type"] == "image_url"
-    assert parts[1] == {"type": "text", "text": "OCR:"}
+    assert parts[1]["type"] == "text"
+    assert parts[1]["text"].startswith("OCR:")
+    assert "<table>" in parts[1]["text"]
     assert len(body["messages"]) == 1
 
 

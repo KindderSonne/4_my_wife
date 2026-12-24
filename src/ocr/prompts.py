@@ -37,7 +37,16 @@ Rules:
 """
 
 PADDLE_OCR_SYSTEM = ""
-PADDLE_OCR_USER = "OCR:"
+# Prompt cho PaddleOCR-VL 1.5 / 1.8 (cả trang): "OCR:" đơn thuần chỉ trả chữ theo thứ tự đọc,
+# làm mất cấu trúc bảng trên trang scan. Bổ sung yêu cầu xuất bảng dạng HTML <table>.
+PADDLE_OCR_USER = (
+    "OCR:\n"
+    "Extract all readable content of this page in natural reading order.\n"
+    "Format EVERY table as an HTML <table> element with <tr>/<th>/<td> rows "
+    "(preserve colspan/rowspan, all rows and columns, and cell text exactly).\n"
+    "Never flatten table cells onto separate plain-text lines or drop the table structure.\n"
+    "Output only the page content, no explanation, no code fences."
+)
 
 # Nguyên văn prompts/document_markdown.txt của ATH-MaaS/OvisOCR3
 OVIS_DOCUMENT_MARKDOWN_SYSTEM = ""

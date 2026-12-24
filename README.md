@@ -17,8 +17,9 @@ PDF/ảnh → [classify từng trang] → [router routing.yaml] → render PNG (
 - **Phân loại trang** (`src/ocr/classify.py`): `scan` (ảnh scan, không text layer), `native` (có text layer, không bị ảnh lớn phủ), `hybrid` (text layer + ảnh lớn phủ trang). Kèm gợi ý bảng (`has_table_hint`).
 - **Routing** (`config/routing.yaml`): chọn `model`, `prompt`, `dpi`, `input_mode` (`image` / `image+text`) theo loại trang. Có thể ép model/prompt/dpi bằng CLI. Mapping model theo loại trang là **giả thuyết ban đầu**, sẽ tinh chỉnh sau khi benchmark bằng `bench/run_benchmark.py`.
 - **Model adapter** (`src/ocr/models/`): tất cả gọi chung endpoint vLLM OpenAI-compatible:
-  - `paddleocr-vl-1.5` → `PaddlePaddle/PaddleOCR-VL-1.5`, prompt `OCR:`, phù hợp scan/hoá đơn nhiều bảng.
-  - `paddleocr-vl-1.8` → `PaddlePaddle/PaddleOCR-VL-1.8`, prompt `OCR:` (model card test với vLLM 0.19.0; notebook mặc định dùng chung vLLM 0.22.1, đổi được bằng `OCR_VLLM_VERSION`).
+  - `paddleocr-vl-1.5` → `PaddlePaddle/PaddleOCR-VL-1.5`, prompt `paddle_ocr_v1` (bắt đầu `OCR:` + yêu cầu xuất bảng dạng `<table>` HTML, `max_tokens: 8192`), phù hợp scan/hoá đơn nhiều bảng.
+  - `paddleocr-vl-1.8` → `PaddlePaddle/PaddleOCR-VL-1.8`, cùng prompt `paddle_ocr_v1` (model card test với vLLM 0.19.0; notebook mặc định dùng chung vLLM 0.22.1, đổi được bằng `OCR_VLLM_VERSION`).
+    > Lưu ý: PaddleOCR-VL gốc là pipeline 2 tầng (layout detection + crop từng vùng). Khi gọi cả trang bằng `OCR:` đơn thuần, model chỉ trả chữ theo thứ tự đọc và làm mất cấu trúc bảng; prompt trong repo đã bổ sung chỉ dẫn xuất bảng HTML. Prompt cũng sửa parser bảng markdown để nối tiếp bảng qua dòng trống (Paddle hay chèn dòng trống giữa các nhóm dòng). Muốn thử lại các trang đã lưu: thêm `"--force"` vào B2/G2.
   - `qwen3-vl-8b-int4` → `cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit` (~6–8GB VRAM), prompt `full_page_html_v1`, phù hợp native/hybrid/hợp đồng.
   - `ovisocr3` → `ATH-MaaS/OvisOCR3` (0.8B, nền Qwen3.5-0.8B), prompt `document_markdown` (Markdown + bảng HTML, model card dùng vLLM 0.22.1 + `gdn_prefill_backend=triton`).
   - `mock` → adapter giả để test toàn bộ pipeline trên CPU, không cần GPU.
@@ -118,6 +119,7 @@ Có thể chạy lại cell OCR bao nhiêu lần cũng được, kể cả khi k
 - **Lỗi `FileNotFoundError: 'ninja'` / FlashInfer khi profile run (GPU T4)**: notebook đời cũ để vLLM tự chọn FlashInfer; trên T4 FlashInfer cần JIT-compile bằng `ninja`/`nvcc` nên lỗi. Notebook mới đã đặt `--attention-backend TRITON_ATTN` + `VLLM_USE_FLASHINFER_SAMPLER=0`; nếu tab Colab đang mở vẫn dùng cell cũ, thêm 2 tuỳ chọn đó vào args (hoặc mở lại notebook / chạy lại BLOCK 0 rồi chạy lại X1). Script venv hiện có cũng tự cài bổ sung `ninja` khi `ensure_vllm_env()` chạy lại (không cần tạo lại venv).
 - **Lỗi vLLM/transformers/torch**: json trong kernel không bị đổi; lỗi nằm trong venv `/content/ocr-vllm`. Thử `ensure_vllm_env(force=True)` (tạo lại venv) rồi chạy lại X1; nếu vẫn lỗi, xem 60 dòng cuối `/content/vllm_server.log` (có thể do model chưa hỗ trợ phiên bản vLLM đang dùng → đổi `OCR_VLLM_VERSION`).
 - **Nếu trước đây đã lỡ cài/ nâng cấp vllm thủ công vào kernel**: `Runtime → Restart session` để kernel sạch rồi chạy lại BLOCK 0; vLLM giờ chỉ nằm trong `/content/ocr-vllm`, không đụng `torch`/`transformers` của kernel.
+- **PaddleOCR-VL trả chữ tốt nhưng bảng bị phẳng thành từng dòng / 0 bảng**: prompt `paddle_ocr_v1` hiện đã yêu cầu xuất mọi bảng dạng HTML `<table>` và `max_tokens` tăng lên 8192; postprocess cũng parse được bảng markdown có dòng trống bên trong. Vì prompt đổi, các trang đã lưu trong run `paddleocr-vl-1.5`/`paddleocr-vl-1.8` phải chạy lại với `"--force"` (hoặc xoá `pages/p000X.json`). Nếu model 0.9B vẫn bỏ qua chỉ dẫn bảng, trang đó cần model full-page khác (BLOCK A Qwen3-VL hoặc BLOCK F OvisOCR3) hoặc pipeline layout detection chính thức của PaddleOCR.
 - **Trang có cảnh báo**: xem `warnings` trong `p0001.json`, dòng `cảnh báo` ở `status` hoặc `view_run(...)`; thường gặp khi output rỗng, bị cắt vì `max_tokens`, chỉ có ảnh/base64, thẻ HTML dở dang, bảng lệch cột. Với lỗi nặng (cắt/base64), chạy lại cell OCR với `"--force"` hoặc dùng model/run-id khác.
 - **Đã sửa code nhưng run cũ vẫn còn trang lỗi đã lưu**: thêm `"--force"` vào lệnh `run_cli("run", ...)` trong cell A2/B2/F2/G2 (xử lý lại cả trang đã có kết quả) hoặc xoá riêng file `pages/p000X.json` của trang lỗi trong `runs/<run-id>/docs/<doc_id>/` trên Drive.
 - **Muốn chạy model theo routing tự động** (sau khi benchmark): sửa `config/routing.yaml`, rồi trong cell OCR đổi `--model` thành `auto` (cần các model được route cùng chạy trên server — với T4 15GB hãy route về cùng một model trước).
@@ -196,10 +198,12 @@ models:
     model_name: paddleocr-vl-1.5
     base_url: http://127.0.0.1:8000/v1
     prompt: paddle_ocr_v1
+    max_tokens: 8192
   paddleocr-vl-1.8:
     backend: paddleocr_vl
     model_name: paddleocr-vl-1.8
     prompt: paddle_ocr_v1
+    max_tokens: 8192
   ovisocr3:
     backend: vllm_openai
     model_name: ovisocr3

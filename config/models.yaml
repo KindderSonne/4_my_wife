@@ -23,7 +23,7 @@ models:
     base_url: http://127.0.0.1:8000/v1
     api_key: EMPTY
     prompt: paddle_ocr_v1
-    max_tokens: 6144
+    max_tokens: 8192
     temperature: 0.0
     timeout_s: 900
 
@@ -33,7 +33,7 @@ models:
     base_url: http://127.0.0.1:8000/v1
     api_key: EMPTY
     prompt: paddle_ocr_v1
-    max_tokens: 6144
+    max_tokens: 8192
     temperature: 0.0
     timeout_s: 900
 

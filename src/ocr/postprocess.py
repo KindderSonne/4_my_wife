@@ -132,10 +132,15 @@ def _looks_like_markdown_table(text: str) -> bool:
 
 def _md_sep_row(line: str) -> bool:
     s = line.strip()
-    if not (s.startswith("|") and s.endswith("|")):
+    if "|" not in s:
         return False
-    cells = [c.strip() for c in s.strip("|").split("|")]
-    return len(cells) >= 1 and all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c != "")
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|"):
+        s = s[:-1]
+    cells = [c.strip() for c in s.split("|")]
+    non_empty = [c for c in cells if c != ""]
+    return bool(non_empty) and all(re.fullmatch(r":?-{2,}:?", c) for c in non_empty)
 
 
 def _split_md_row(line: str) -> list[str]:
@@ -160,11 +165,31 @@ def markdown_tables_to_html(text: str) -> str:
             ncols = len(header)
             body: list[list[str]] = []
             j = i + 2
-            while j < len(lines) and "|" in lines[j] and lines[j].strip():
-                if _md_sep_row(lines[j]):
+            while j < len(lines):
+                cur = lines[j]
+                if not cur.strip():
+                    # PaddleOCR-VL chèn dòng trống giữa các nhóm dòng của cùng một bảng
+                    # (vd sau dòng "Package 01" rồi mới tới dòng 1, 2, 3).
+                    # Chỉ nối tiếp nếu dòng không trống kế tiếp vẫn là dòng pipe của bảng,
+                    # và không phải header của một bảng markdown mới.
+                    k = j + 1
+                    while k < len(lines) and not lines[k].strip():
+                        k += 1
+                    if k >= len(lines) or "|" not in lines[k]:
+                        break
+                    if _md_sep_row(lines[k]):
+                        j = k
+                        continue
+                    if k + 1 < len(lines) and _md_sep_row(lines[k + 1]):
+                        break  # bảng mới bắt đầu
+                    j = k
+                    continue
+                if "|" not in cur:
+                    break
+                if _md_sep_row(cur):
                     j += 1
                     continue
-                row = _split_md_row(lines[j])
+                row = _split_md_row(cur)
                 row = (row + [""] * ncols)[:ncols]
                 body.append(row)
                 j += 1

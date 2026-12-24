@@ -117,6 +117,46 @@ def test_pipe_not_confused_by_leading_commentary():
     assert "<td>1</td>" in md_out
 
 
+def test_markdown_table_with_blank_lines_inside_is_fully_parsed():
+    # Đúng kiểu raw PaddleOCR-VL 1.5 trên sales_contract_mixed.pdf p1:
+    # có dòng trống giữa "Package 01" và các dòng 1, 2, 3; dòng cuối thiếu "|".
+    raw = (
+        "SALES CONTRACT\n\n"
+        "| No | Description of Goods | Quantity | Unit | Unit Price (USD) | Amount (USD) |\n"
+        "|-------------------|------------------|------------------|------------------|------------------|------------------|\n"
+        "| Package 01  |  |  |  |  |  |\n"
+        "\n"
+        "| 1 | Industrial Air Compressor Model: AC-750X | 4 | set | 12,500.00 | 50,000.00 |\n"
+        "| 2 | Refrigerated Air Dryer Model: RD-200 | 2 | set | 3,250.00 | 6,500.00 |\n"
+        "| 3 | Spare Filter Kit Model: FK-12 | 20 | pcs | 75.00 | 1,500.00\n"
+        "\n"
+        "Total CIP Hanoi, Incoterms 2020\n"
+    )
+    html = normalize_html(raw)
+    assert "| 1 |" not in html and "| 2 |" not in html
+    rows, warnings = extract_rows_json(html, page_no=1)
+    assert warnings == []
+    assert len(rows) == 1
+    t = rows[0]
+    assert t["headers"] == ["No", "Description of Goods", "Quantity", "Unit", "Unit Price (USD)", "Amount (USD)"]
+    assert t["n_rows"] == 5  # Package 01 + 3 mặt hàng (dòng thiếu | cuối vẫn parse)
+    assert t["rows"][1] == ["1", "Industrial Air Compressor Model: AC-750X", "4", "set", "12,500.00", "50,000.00"]
+    assert t["rows"][3][1] == "Spare Filter Kit Model: FK-12"
+    assert "<p>Total CIP Hanoi, Incoterms 2020</p>" in html
+
+
+def test_markdown_two_tables_separated_by_blank_line_stay_separate():
+    raw = (
+        "| A | B |\n|---|---|\n| 1 | 2 |\n\n"
+        "| X | Y |\n|---|---|\n| 3 | 4 |\n"
+    )
+    rows, warnings = extract_rows_json(normalize_html(raw), page_no=1)
+    assert warnings == []
+    assert len(rows) == 2
+    assert rows[0]["headers"] == ["A", "B"] and rows[0]["rows"] == [["1", "2"]]
+    assert rows[1]["headers"] == ["X", "Y"] and rows[1]["rows"] == [["3", "4"]]
+
+
 def test_paddle_style_markdown_plus_html_table():
     raw = (
         "### HÓA ĐƠN GIÁ TRỊ GIA TĂNG\n"
