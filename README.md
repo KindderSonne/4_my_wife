@@ -18,11 +18,12 @@ PDF/ảnh → [classify từng trang] → [router routing.yaml] → render PNG (
 - **Routing** (`config/routing.yaml`): chọn `model`, `prompt`, `dpi`, `input_mode` (`image` / `image+text`) theo loại trang. Có thể ép model/prompt/dpi bằng CLI. Mapping model theo loại trang là **giả thuyết ban đầu**, sẽ tinh chỉnh sau khi benchmark bằng `bench/run_benchmark.py`.
 - **Model adapter** (`src/ocr/models/`): tất cả gọi chung endpoint vLLM OpenAI-compatible:
   - `paddleocr-vl-1.5` → `PaddlePaddle/PaddleOCR-VL-1.5`, prompt `OCR:`, phù hợp scan/hoá đơn nhiều bảng.
-  - `paddleocr-vl-1.8` → `PaddlePaddle/PaddleOCR-VL-1.8`, prompt `OCR:` (model card dùng vLLM 0.19.0).
+  - `paddleocr-vl-1.8` → `PaddlePaddle/PaddleOCR-VL-1.8`, prompt `OCR:` (model card test với vLLM 0.19.0; notebook mặc định dùng chung vLLM 0.22.1, đổi được bằng `OCR_VLLM_VERSION`).
   - `qwen3-vl-8b-int4` → `cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit` (~6–8GB VRAM), prompt `full_page_html_v1`, phù hợp native/hybrid/hợp đồng.
   - `ovisocr3` → `ATH-MaaS/OvisOCR3` (0.8B, nền Qwen3.5-0.8B), prompt `document_markdown` (Markdown + bảng HTML, model card dùng vLLM 0.22.1 + `gdn_prefill_backend=triton`).
   - `mock` → adapter giả để test toàn bộ pipeline trên CPU, không cần GPU.
 - **Đầu ra mỗi trang** (`schema_version: 1`): `html` (tài liệu dạng HTML giữ thứ tự đọc, bảng `<table>` có `colspan/rowspan`) + `rows_json` (mỗi bảng: `table_id`, `bbox`, `n_rows`, `n_cols`, `headers`, `rows`, `cells` có rowspan/colspan, `warnings`).
+- **Kiểm tra chất lượng output** (`postprocess.validate_page_output` + adapter ghi `finish_reason`/`max_tokens`): loại bỏ ảnh `data:image/...;base64,...` và thẻ HTML dở dang khỏi HTML; cảnh báo khi model hết `max_tokens` (`finish_reason=length`), output rỗng/chỉ có ảnh, hoặc thẻ HTML bị cắt. Prompt `full_page_html_v1` cũng cấm model xuất `<img>`/base64/CSS/JS.
 
 ## Hướng dẫn chạy trên Google Colab (free T4)
 
@@ -45,8 +46,8 @@ Kiểm tra bằng `!nvidia-smi` (hoặc xem dòng `GPU:` sau khi chạy BLOCK 0)
 
 Chạy cell **BLOCK 0 — CHUẨN BỊ**:
 - Cấp quyền truy cập Google Drive khi được hỏi (**Connect/Allow**).
-- Notebook tự clone repo public về `/content/4_my_wife`, cài `pymupdf`, `pillow`, `pyyaml`.
-- Tạo thư mục dữ liệu `MyDrive/ocr_data/{inbox,exports}` và các hàm khởi động/dừng vLLM.
+- Notebook tự clone repo public về `/content/4_my_wife`, cài `pymupdf`, `pillow`, `pyyaml` vào kernel, tạo thư mục dữ liệu `MyDrive/ocr_data/{inbox,exports}` và định nghĩa các hàm khởi động/dừng vLLM, xem kết quả (`view_run`).
+- **vLLM không được cài vào kernel notebook.** Nó nằm trong một venv riêng `/content/ocr-vllm`, được tạo tự động bởi `scripts/colab_vllm_env.sh` ở cell X1 đầu tiên (≈3–8 phút, chỉ 1 lần mỗi session) và dùng chung cho mọi model. `torch`/`transformers` trong venv không đụng tới kernel, nên không cần `Restart session` khi đổi model.
 
 Khi thấy `Setup xong. DATA_DIR = ...` và dòng `GPU: Tesla T4 ...` là sẵn sàng.
 
@@ -59,22 +60,26 @@ Chọn một trong các cách:
 
 ### 5. Chạy một session model — chọn đúng 1 block
 
-Chỉ chạy **một** model cho mỗi session Colab. Mỗi block tự dừng server cũ, tự cài `vllm` và chạy theo thứ tự các cell:
+Chỉ chạy **một** model cho mỗi session Colab. Mỗi block tự dừng server cũ và chạy theo thứ tự các cell:
 
 | Block | Model | VRAM | Run-id | Các cell |
 |---|---|---|---|---|
-| **BLOCK A** | Qwen3-VL-8B INT4 | ~6–8GB | `qwen3-vl-8b-int4` | A1 khởi động → A2 OCR → A3 xem/xuất → A4 dừng |
+| **BLOCK A** | Qwen3-VL-8B INT4 | ~6–8GB | `qwen3-vl-8b-int4` | A1 khởi động → A2 OCR → A3 xuất/xem → A4 dừng |
 | **BLOCK B** | PaddleOCR-VL 1.5 (0.9B) | nhẹ | `paddleocr-vl-1.5` | B1 → B2 → B3 → B4 |
-| **BLOCK F** | OvisOCR3 (0.8B, vLLM 0.22.1) | nhẹ | `ovisocr3` | F1 → F2 → F3 → F4 |
-| **BLOCK G** | PaddleOCR-VL 1.8 (0.9B, vLLM 0.19.0) | nhẹ | `paddleocr-vl-1.8` | G1 → G2 → G3 → G4 |
+| **BLOCK F** | OvisOCR3 (0.8B) | nhẹ | `ovisocr3` | F1 → F2 → F3 → F4 |
+| **BLOCK G** | PaddleOCR-VL 1.8 (0.9B) | nhẹ | `paddleocr-vl-1.8` | G1 → G2 → G3 → G4 |
+
+Tất cả block dùng chung venv `/content/ocr-vllm` với vLLM `0.22.1` (bản OvisOCR3 yêu cầu, đồng thời hỗ trợ kiến trúc Qwen3-VL và PaddleOCR-VL). Muốn đổi phiên bản vLLM cho cả phiên: chạy `import os; os.environ["OCR_VLLM_VERSION"] = "0.19.0"` rồi `ensure_vllm_env(force=True)` (ví dụ để thử PaddleOCR-VL 1.8 theo model card); đặt lại `"0.22.1"` trước khi dùng các block khác.
 
 Ví dụ chạy Qwen3-VL-8B INT4:
-1. **A1**: cài `vllm` (lần đầu 3–8 phút) + tải model (~6–8 phút). Chờ đến dòng `Server sẵn sàng sau ...s. model: ['qwen3-vl-8b-int4']`. Log ở `/content/vllm_server.log`.
+1. **A1**: tạo/kiểm tra venv vLLM (lần đầu 3–8 phút) + tải model (~6–8 phút). Chờ đến dòng `Server sẵn sàng sau ...s. model: ['qwen3-vl-8b-int4']`. Log ở `/content/vllm_server.log`.
 2. **A2**: chạy OCR toàn bộ file trong `inbox/`. Theo dõi từng dòng `trang x/y OK ...`; cuối cell có `=== TỔNG KẾT ===`.
-3. **A3**: xem `status` và xuất kết quả vào `MyDrive/ocr_data/exports/qwen3-vl-8b-int4/`.
+3. **A3**: xem `status`, xuất kết quả vào `MyDrive/ocr_data/exports/qwen3-vl-8b-int4/` rồi hiển thị bảng (DataFrame) + HTML ngay trong notebook.
 4. **A4**: dừng server (giải phóng VRAM).
 
-Muốn chạy model khác: `Runtime → Restart session` → chạy lại **BLOCK 0** → chạy block model mới (ví dụ BLOCK F hoặc G). Cần Restart session vì các block dùng phiên bản vLLM khác nhau (B: mới nhất, F: 0.22.1, G: 0.19.0).
+Muốn chạy model khác: **không cần Restart session** — chỉ cần chạy block model mới (X1 tự dừng server cũ rồi khởi động model mới trên cùng venv). Các run-id khác nhau nên kết quả không ghi đè nhau.
+
+Muốn xem trước phân loại từng trang (`scan`/`native`/`hybrid`, kích thước, bảng hint) mà không cần GPU: chạy **BLOCK X** (`python -m ocr.cli classify <inbox>`).
 
 ### 6. Kết quả nằm ở đâu
 
@@ -108,9 +113,11 @@ Có thể chạy lại cell OCR bao nhiêu lần cũng được, kể cả khi k
 - **Không thấy GPU / T4**: kiểm tra `Runtime → Change runtime type`; Colab free đôi khi hết T4, thử lại sau.
 - **Chờ vLLM quá lâu**: lần đầu đang tải weights; xem log bằng `!tail -n 60 /content/vllm_server.log`.
 - **Thiếu VRAM (Qwen3-VL)**: giảm `--workers` trong cell A2 xuống `1`, hoặc dùng BLOCK B/F/G (model 0.8–0.9B rất nhẹ), hoặc `Runtime → Restart session` rồi chạy lại A1.
-- **Vừa cài vllm xong báo lỗi import**: `Runtime → Restart session` rồi chạy lại BLOCK 0 + block model.
-- **Trang có cảnh báo**: xem `warnings` trong `p0001.json` hoặc dòng `cảnh báo` ở `status`; thường gặp khi output rỗng, bảng lệch cột.
-- **Muốn chạy model theo routing tự động** (sau khi benchmark): sửa `config/routing.yaml`, rồi trong cell OCR đổi `--model` thành `auto`.
+- **Lỗi vLLM/transformers/torch**: json trong kernel không bị đổi; lỗi nằm trong venv `/content/ocr-vllm`. Thử `ensure_vllm_env(force=True)` (tạo lại venv) rồi chạy lại X1; nếu vẫn lỗi, xem 60 dòng cuối `/content/vllm_server.log` (có thể do model chưa hỗ trợ phiên bản vLLM đang dùng → đổi `OCR_VLLM_VERSION`).
+- **Nếu trước đây đã lỡ cài/ nâng cấp vllm thủ công vào kernel**: `Runtime → Restart session` để kernel sạch rồi chạy lại BLOCK 0; vLLM giờ chỉ nằm trong `/content/ocr-vllm`, không đụng `torch`/`transformers` của kernel.
+- **Trang có cảnh báo**: xem `warnings` trong `p0001.json`, dòng `cảnh báo` ở `status` hoặc `view_run(...)`; thường gặp khi output rỗng, bị cắt vì `max_tokens`, chỉ có ảnh/base64, thẻ HTML dở dang, bảng lệch cột. Với lỗi nặng (cắt/base64), chạy lại cell OCR với `"--force"` hoặc dùng model/run-id khác.
+- **Đã sửa code nhưng run cũ vẫn còn trang lỗi đã lưu**: thêm `"--force"` vào lệnh `run_cli("run", ...)` trong cell A2/B2/F2/G2 (xử lý lại cả trang đã có kết quả) hoặc xoá riêng file `pages/p000X.json` của trang lỗi trong `runs/<run-id>/docs/<doc_id>/` trên Drive.
+- **Muốn chạy model theo routing tự động** (sau khi benchmark): sửa `config/routing.yaml`, rồi trong cell OCR đổi `--model` thành `auto` (cần các model được route cùng chạy trên server — với T4 15GB hãy route về cùng một model trước).
 
 ## Chạy local / test không cần GPU
 
@@ -227,7 +234,7 @@ vllm serve ATH-MaaS/OvisOCR3 --served-model-name ovisocr3 \
   --limit-mm-per-prompt '{"image": 1}' --gdn-prefill-backend triton --port 8000
 ```
 
-> Các phiên bản vLLM trong notebook (B: mới nhất, G: 0.19.0, F: 0.22.1) lấy theo model card tương ứng. Khi benchmark trên GPU khác T4 có thể bỏ `--dtype half` để dùng bfloat16 gốc.
+> Notebook dùng **một venv vLLM duy nhất** (`/content/ocr-vllm`) với `vllm==0.22.1` cho mọi block (OvisOCR3 yêu cầu 0.22.1; vLLM 0.22.1 hỗ trợ cả `PaddleOCRVLForConditionalGeneration`, `Qwen3VLForConditionalGeneration`, `Qwen3_5ForConditionalGeneration`). Nếu cần thử bản khác (ví dụ 0.19.0 cho PaddleOCR-VL 1.8), đặt `OCR_VLLM_VERSION` rồi chạy `ensure_vllm_env(force=True)` — không cài chồng vào kernel. Khi benchmark trên GPU khác T4 có thể bỏ `--dtype half` để dùng bfloat16 gốc.
 
 ## Benchmark chọn model theo loại trang
 
@@ -252,9 +259,9 @@ Metrics: `CER`, `WER` (text sau chuẩn hoá NFC), `table_cell_f1`, `table_row_e
 ## Giới hạn & lưu ý
 
 - Qwen3-VL-8B AWQ 4-bit trên Colab T4 cần `--dtype half` (Turing không có bf16); nếu vLLM báo thiếu VRAM, giảm `--gpu-memory-utilization` hoặc `--max-model-len`, hoặc chỉ chạy PaddleOCR-VL 1.5.
-- Phiên bản vLLM cần hỗ trợ kiến trúc Qwen3-VL / PaddleOCR-VL / OvisOCR3; notebook cài đúng phiên bản gợi ý theo từng block. Nếu vừa cài vllm mà import lỗi, chọn `Runtime → Restart session` rồi chạy lại từ BLOCK 0.
+- Phiên bản vLLM nằm trong venv riêng `/content/ocr-vllm` (mặc định 0.22.1), không cài vào kernel Colab; nếu cần đổi phiên bản hãy tạo lại venv bằng `ensure_vllm_env(force=True)` rồi chạy lại X1. Không `pip install` tay vào kernel vì dễ làm lệch `torch`/`transformers`.
 - OvisOCR3 xuất Markdown kèm bảng HTML và thẻ `<img src="images/bbox_...">`; `postprocess` đổi heading/đoạn văn Markdown thành HTML và parse bảng HTML thành `rows_json` như các model khác. Model card khuyến nghị vLLM 0.22.1 + `--gdn-prefill-backend triton`.
-- Chất lượng bảng phụ thuộc model/prompt/DPI; mọi bất thường (bảng rỗng, dòng lệch cột, output rỗng) đều được ghi vào `warnings` của trang để rà soát.
+- Chất lượng bảng phụ thuộc model/prompt/DPI; mọi bất thường (bảng rỗng, dòng lệch cột, output rỗng, output bị cắt vì `max_tokens`, chỉ có ảnh base64) đều được ghi vào `warnings` của trang để rà soát.
 - PaddleOCR-VL trả về markdown/HTML; `postprocess` tự chuyển bảng markdown pipe sang `<table>` rồi parse `rows_json` như nhau cho cả hai model.
 
 ## Cấu trúc repo
@@ -263,7 +270,7 @@ Metrics: `CER`, `WER` (text sau chuẩn hoá NFC), `table_cell_f1`, `table_row_e
 config/                 models.yaml, routing.yaml
 src/ocr/                classify, ingest, router, prompts, postprocess, storage, pipeline, cli, models/*
 bench/                  metrics.py, run_benchmark.py
-scripts/                make_samples.py, colab_bootstrap.sh
+scripts/                make_samples.py, colab_bootstrap.sh, colab_vllm_env.sh
 notebooks/              colab_free_ocr.ipynb
 tests/                  pytest (chạy CPU, có mock VLM)
 ```

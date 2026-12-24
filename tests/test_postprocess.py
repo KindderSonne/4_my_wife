@@ -2,9 +2,11 @@ from ocr.postprocess import (
     build_page_output,
     clean_raw_output,
     extract_rows_json,
+    html_plain_text,
     markdown_tables_to_html,
     normalize_html,
     parse_table_html,
+    strip_data_uri_images,
 )
 
 
@@ -142,3 +144,95 @@ def test_plain_text_before_table_is_kept():
     out = normalize_html(raw)
     assert "<p>HÓA ĐƠN</p>" in out
     assert "Here is" not in out
+
+
+def _page(raw: str, source_type: str = "scan", meta: dict | None = None) -> dict:
+    return build_page_output(
+        raw,
+        doc_id="d" * 64,
+        page_no=1,
+        source_type=source_type,
+        model="qwen3-vl-8b-int4",
+        prompt="full_page_html_v1",
+        dpi=300,
+        width=2550,
+        height=3300,
+        meta=meta or {},
+    )
+
+
+def test_truncated_base64_img_output_is_stripped_and_warned():
+    # Tái hiện đúng lỗi Qwen3-VL: chèn logo base64 rồi bị cắt vì hết max_tokens.
+    payload = "iVBORw0KGgoAAAANSUhEUg" * 400
+    raw = '<div class="document-header">\n  <div class="logo">\n    <img src="data:image/png;base64,' + payload
+    res = _page(
+        raw,
+        source_type="scan",
+        meta={
+            "finish_reason": "length",
+            "max_tokens": 6144,
+            "usage": {"completion_tokens": 6144, "total_tokens": 14627},
+        },
+    )
+    assert res["rows_json"] == []
+    assert "iVBOR" not in res["html"] and "base64" not in res["html"]
+    warnings = " | ".join(res["warnings"])
+    assert "rỗng" in warnings
+    assert "data URI" in warnings
+    assert "thẻ HTML bị cắt" in warnings
+    assert "max_tokens" in warnings
+
+
+def test_complete_data_uri_img_removed_without_truncation_warning():
+    raw = (
+        "<p>HÓA ĐƠN GIÁ TRỊ GIA TĂNG số 0001 ngày 24/12/2026, tổng tiền 3.850.000 VNĐ.</p>"
+        '<img src="data:image/png;base64,AAAA" alt="logo">'
+        "<p>Cảm ơn quý khách.</p>"
+    )
+    res = _page(
+        raw,
+        meta={"finish_reason": "stop", "max_tokens": 6144, "usage": {"completion_tokens": 40}},
+    )
+    assert "data:image" not in res["html"] and "AAAA" not in res["html"]
+    assert "HÓA ĐƠN" in res["html"]
+    assert any("data URI" in w for w in res["warnings"])
+    assert not any("bị cắt" in w for w in res["warnings"])
+    assert not any("rỗng" in w for w in res["warnings"])
+
+
+def test_valid_page_has_no_warnings():
+    raw = "<h1>HÓA ĐƠN</h1><p>Số 0001 ngày 24/12/2026, tổng tiền 3.850.000 VNĐ.</p>"
+    res = _page(
+        raw,
+        source_type="native",
+        meta={"finish_reason": "stop", "max_tokens": 6144, "usage": {"completion_tokens": 35}},
+    )
+    assert res["warnings"] == []
+
+
+def test_dangling_table_and_token_budget_warn():
+    raw = "<p>HÓA ĐƠN GIÁ TRỊ GIA TĂNG</p><table><tr><td"
+    res = _page(raw, source_type="native", meta={"finish_reason": "length"})
+    joined = " | ".join(res["warnings"])
+    assert "thẻ HTML bị cắt" in joined
+    assert "hết max_tokens" in joined
+    assert "không parse được bảng" in joined
+    # Không bị payload thẻ dở dang đánh lừa thành "có chữ"
+    assert html_plain_text("abc <div " + "A" * 5000) == "abc"
+
+
+def test_completion_tokens_at_limit_without_finish_reason_warns():
+    res = _page(
+        "<p>Nội dung trang scan đủ dài để không bị cảnh báo quá ngắn.</p>",
+        meta={"max_tokens": 100, "usage": {"completion_tokens": 100}},
+    )
+    assert any("có thể bị cắt" in w for w in res["warnings"])
+
+
+def test_strip_data_uri_images_variants():
+    assert strip_data_uri_images('<img src="data:image/png;base64,QUJD">x') == "x"
+    assert strip_data_uri_images("![logo](data:image/png;base64,QUJD)abc") == "abc"
+    assert strip_data_uri_images('<p>ok</p><img src="data:image/jpeg;base64,AAAA') == "<p>ok</p>"
+    # Ảnh tham chiếu đường dẫn bình thường (OvisOCR3) không bị xoá
+    kep = '<img src="images/bbox_100_100_900_300.jpg" />'
+    assert strip_data_uri_images(kep) == kep

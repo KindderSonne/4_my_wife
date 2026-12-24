@@ -92,17 +92,27 @@ class VLLMOpenAIAdapter(ModelAdapter):
         data = self._post(payload)
         latency_ms = int((time.perf_counter() - t0) * 1000)
         try:
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
         except (KeyError, IndexError, TypeError) as e:
             raise RuntimeError(f"Response vLLM không hợp lệ: {str(data)[:500]}") from e
         if isinstance(content, list):
             # Một số server trả content dạng list parts
             content = "\n".join(p.get("text", "") for p in content if isinstance(p, dict))
+        finish_reason = choice.get("finish_reason")
+        if finish_reason == "length":
+            log.warning(
+                "vLLM dừng vì hết max_tokens (model=%s, max_tokens=%s) — output có thể bị cắt",
+                self.model_name,
+                self.max_tokens,
+            )
         usage = data.get("usage") or {}
         meta = {
             "latency_ms": latency_ms,
             "backend": self.backend,
             "served_model": data.get("model", self.model_name),
+            "finish_reason": finish_reason,
+            "max_tokens": self.max_tokens,
             "usage": {
                 "prompt_tokens": usage.get("prompt_tokens"),
                 "completion_tokens": usage.get("completion_tokens"),

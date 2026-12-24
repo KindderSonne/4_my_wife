@@ -63,12 +63,14 @@ def _req(tmp_path: Path, prompt: str = "full_page_html_v1", text_hint: str = "",
 
 
 def test_vllm_payload_and_response(server, tmp_path):
-    _Handler.responses = [(200, {"model": "qwen3-vl-8b-int4", "choices": [{"message": {"content": "<p>Xin chào</p>"}}], "usage": {"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105}})]
+    _Handler.responses = [(200, {"model": "qwen3-vl-8b-int4", "choices": [{"message": {"content": "<p>Xin chào</p>"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105}})]
     models_cfg = {"qwen3-vl-8b-int4": {"backend": "vllm_openai", "model_name": "qwen3-vl-8b-int4", "base_url": server, "max_tokens": 512, "temperature": 0, "extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}}
     adapter = build_adapter("qwen3-vl-8b-int4", models_cfg)
     resp = adapter.generate(_req(tmp_path, text_hint="HÓA ĐƠN SỐ 1", mode="image+text"))
     assert resp.raw_text == "<p>Xin chào</p>"
     assert resp.meta["usage"]["total_tokens"] == 105
+    assert resp.meta["finish_reason"] == "stop"
+    assert resp.meta["max_tokens"] == 512
     assert "latency_ms" in resp.meta
 
     seen = _Handler.requests_seen[0]
@@ -134,3 +136,22 @@ def test_image_data_url(tmp_path):
     Image.new("RGB", (4, 4), "white").save(p)
     url = VLLMOpenAIAdapter.image_to_data_url(p)
     assert url.startswith("data:image/png;base64,")
+
+
+def test_finish_reason_length_is_exposed_in_meta(server, tmp_path):
+    _Handler.responses = [
+        (
+            200,
+            {
+                "model": "m",
+                "choices": [{"message": {"content": "<p>đang viết dở"}, "finish_reason": "length"}],
+                "usage": {"completion_tokens": 128, "total_tokens": 150},
+            },
+        )
+    ]
+    cfg = {"backend": "vllm_openai", "model_name": "m", "base_url": server, "max_tokens": 128}
+    adapter = build_adapter("m", {"m": cfg})
+    resp = adapter.generate(_req(tmp_path))
+    assert resp.meta["finish_reason"] == "length"
+    assert resp.meta["max_tokens"] == 128
+    assert resp.meta["usage"]["completion_tokens"] == 128

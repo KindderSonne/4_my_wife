@@ -24,12 +24,15 @@ FULL_PAGE_HTML_USER = """Transcribe this document page image into an HTML fragme
 Rules:
 1. Output ONLY the HTML fragment. No markdown code fences, no explanation, no <html>/<body> wrapper.
 2. Preserve reading order: headings as <h1>/<h2>/<h3>, paragraphs as <p>, lists as <ul>/<ol>/<li>.
+   Split headings, parties, addresses and signature lines into separate <p> elements instead of one long paragraph.
 3. Every table MUST be a <table> with <thead>/<tbody>/<tr>/<th>/<td>. Preserve colspan and rowspan exactly.
    Never drop, merge or reorder rows/cells. Keep all numbers, tax codes, dates and amounts exactly as shown.
    Put only plain text inside cells (no nested tables, no markdown).
 4. Transcribe all visible text exactly in its original language (including Vietnamese diacritics).
    Do not translate, correct spelling, or invent content. Mark illegible parts as [unclear].
-5. If the page is blank, output exactly: <p></p>.
+5. Do NOT output images, <img> tags, markdown images, base64 data, data: URIs, CSS or JavaScript.
+   Logos, seals and pictures must be ignored; transcribe only their visible text if any.
+6. If the page is blank, output exactly: <p></p>.
 {reference_block}
 """
 

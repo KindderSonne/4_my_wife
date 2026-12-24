@@ -24,6 +24,54 @@ _WRAPPER_RE = re.compile(r"^\s*<html\b[^>]*>|</html>\s*$", flags=re.I)
 _HEAD_RE = re.compile(r"^\s*<head\b[^>]*>.*?</head>\s*$", flags=re.I | re.S)
 _BBOX_RE = re.compile(r'data-bbox\s*=\s*"([^"]+)"', flags=re.I)
 
+# Ảnh nhúng base64/data URI do model tự bịa ra (thường gặp ở Qwen khi gặp logo).
+# Không được đưa vào HTML/rows_json vì vừa vô nghĩa vừa làm output phình tới max_tokens.
+_MD_DATA_IMG_RE = re.compile(r"!\[[^\]]*\]\(\s*data:image/[^)]*\)", flags=re.I | re.S)
+_DATA_IMG_TAG_RE = re.compile(r"<img\b[^>]*\bsrc\s*=\s*[\"']?\s*data:image/[^>]*>", flags=re.I | re.S)
+# Thẻ <img ... data:image...> bị cắt giữa chừng (không có '>' đóng thẻ)
+_DATA_IMG_TRUNC_RE = re.compile(r"<img\b[^>]*data:image/[^>]*$", flags=re.I | re.S)
+_DATA_URI_RE = re.compile(r"data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]*", flags=re.I)
+_DATA_URI_PREFIX_RE = re.compile(r"data:image/[a-z0-9.+-]+;base64,", flags=re.I)
+_TAG_RE = re.compile(r"<[^>]*>")
+_DANGLING_TAG_RE = re.compile(r"<[^>]*$")
+
+
+def strip_data_uri_images(text: str) -> str:
+    """Bỏ ảnh markdown/<img> nhúng data URI base64 (kể cả thẻ bị cắt giữa chừng)."""
+    if not text:
+        return ""
+    out = _MD_DATA_IMG_RE.sub("", text)
+    out = _DATA_IMG_TAG_RE.sub("", out)
+    out = _DATA_IMG_TRUNC_RE.sub("", out)
+    out = _DATA_URI_RE.sub("", out)
+    return out
+
+
+def _has_dangling_tag(text: str) -> bool:
+    """True nếu output kết thúc giữa một thẻ HTML (có '<' nhưng thiếu '>')."""
+    idx = (text or "").rfind("<")
+    if idx < 0:
+        return False
+    tail = text[idx:]
+    if ">" in tail:
+        return False
+    return bool(re.match(r"</?[a-zA-Z!]", tail))
+
+
+def html_plain_text(html: str) -> str:
+    """Text thuần từ HTML, bỏ thẻ, comment, script/style và ảnh data URI.
+
+    Không dùng regex ngây thơ kiểu `<[^>]+>` vì thẻ bị cắt (không có '>') sẽ khiến
+    payload base64 bị tính là văn bản và output hỏng lọt qua kiểm tra chất lượng.
+    """
+    text = strip_data_uri_images(html or "")
+    text = _SCRIPT_STYLE_RE.sub(" ", text)
+    text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+    text = _TAG_RE.sub(" ", text)
+    text = _DANGLING_TAG_RE.sub(" ", text)
+    text = html_lib.unescape(text)
+    return _collapse_ws(text)
+
 
 # ---------------------------------------------------------------------------
 # Làm sạch output thô
@@ -231,13 +279,15 @@ def markdown_blocks_to_html(text: str) -> str:
 
 
 def normalize_html(raw: str) -> str:
-    """Output thô của model -> HTML fragment."""
+    """Output thô của model -> HTML fragment (đã bỏ ảnh data URI/base64)."""
     text = clean_raw_output(raw)
     if not text:
         return ""
+    text = strip_data_uri_images(text)
     if _looks_like_markdown_table(text):
         text = markdown_tables_to_html(text)
     text = markdown_blocks_to_html(text)
+    text = strip_data_uri_images(text)
     return nfc(text).strip()
 
 
@@ -421,16 +471,46 @@ def extract_rows_json(html: str, page_no: int = 1) -> tuple[list[dict[str, Any]]
     return tables, warnings
 
 
-def validate_page_output(html: str, rows_json: list[dict[str, Any]], source_type: str = "scan") -> list[str]:
-    """Kiểm tra chất lượng cơ bản, trả về danh sách cảnh báo."""
+def validate_page_output(
+    html: str,
+    rows_json: list[dict[str, Any]],
+    source_type: str = "scan",
+    *,
+    meta: dict[str, Any] | None = None,
+    raw_text: str = "",
+) -> list[str]:
+    """Kiểm tra chất lượng output, trả về danh sách cảnh báo.
+
+    `meta` lấy từ adapter (finish_reason, max_tokens, usage) để phát hiện output bị cắt;
+    `raw_text` là output thô trước khi chuẩn hoá để phát hiện thẻ HTML dở dang / data URI.
+    """
     warnings: list[str] = []
-    plain = re.sub(r"<[^>]+>", "", html or "")
-    plain = _collapse_ws(plain)
+    meta = meta or {}
+    had_data_uri = bool(
+        _DATA_URI_PREFIX_RE.search(raw_text or "") or _DATA_URI_PREFIX_RE.search(html or "")
+    )
+    dangling = _has_dangling_tag(raw_text or "")
+    plain = html_plain_text(html)
+
     if not plain and not rows_json:
-        warnings.append("output rỗng: model không trả về nội dung")
+        warnings.append("output rỗng: model không trả về nội dung chữ (hoặc chỉ có ảnh/base64)")
     elif len(plain) < 30 and source_type != "scan":
         # Trang native thường có nhiều chữ; scan có thể chỉ có vài dòng ngắn
         warnings.append("output quá ngắn so với trang native")
+    if had_data_uri:
+        warnings.append("đã loại bỏ ảnh nhúng dạng data URI/base64 khỏi output")
+    if dangling:
+        warnings.append("output có thẻ HTML bị cắt (thiếu '>') — model có thể đã hết token")
+
+    finish_reason = str(meta.get("finish_reason") or "").lower()
+    usage = meta.get("usage") or {}
+    max_tokens = meta.get("max_tokens")
+    completion = usage.get("completion_tokens")
+    if finish_reason == "length":
+        warnings.append("output bị cắt: model dừng vì hết max_tokens (finish_reason=length)")
+    elif max_tokens and isinstance(completion, (int, float)) and completion >= max_tokens:
+        warnings.append(f"output có thể bị cắt: dùng {int(completion)}/{int(max_tokens)} token tối đa")
+
     if rows_json:
         for t in rows_json:
             if t["n_rows"] == 0 or t["n_cols"] == 0:
@@ -459,7 +539,9 @@ def build_page_output(
     """Hàm tổng hợp: raw VLM output -> object trang hoàn chỉnh theo schema."""
     html = normalize_html(raw_text)
     rows_json, warnings = extract_rows_json(html, page_no)
-    warnings.extend(validate_page_output(html, rows_json, source_type))
+    warnings.extend(
+        validate_page_output(html, rows_json, source_type, meta=meta or {}, raw_text=raw_text)
+    )
     obj: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "doc_id": doc_id,
