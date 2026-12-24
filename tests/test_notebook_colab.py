@@ -49,6 +49,8 @@ def test_each_model_block_uses_shared_venv_and_has_viewer():
         # vLLM 0.22.1: model truyền positional, không dùng --model / --disable-log-requests
         assert '"--model"' not in start[0]
         assert "--disable-log-requests" not in start[0]
+        # T4 (sm75): tránh FlashInfer JIT (lỗi thiếu ninja khi profile run)
+        assert '"--attention-backend", "TRITON_ATTN"' in start[0]
         assert any(f"BLOCK {tag}2 —" in c for c in cells), f"thiếu cell BLOCK {tag}2"
         export = [c for c in cells if f"BLOCK {tag}3 —" in c]
         assert export and "view_run(" in export[0], f"BLOCK {tag}3 phải gọi view_run"
@@ -61,6 +63,9 @@ def test_each_model_block_uses_shared_venv_and_has_viewer():
     start_cells = [c for c in cells if re.search(r"BLOCK [ABFG]1 —", c)]
     assert len(start_cells) == 4
     assert all('"--model"' not in c for c in start_cells)
+    # start_vllm tắt FlashInfer sampler và thêm venv/bin vào PATH để tìm ninja
+    assert 'env.setdefault("VLLM_USE_FLASHINFER_SAMPLER", "0")' in joined
+    assert 'env["PATH"] = str(VLLM_BIN.parent)' in joined
 
 
 def test_vllm_env_script_and_prompt_rules():
@@ -72,6 +77,9 @@ def test_vllm_env_script_and_prompt_rules():
     assert "OCR_VLLM_FORCE" in text
     assert 'rm -rf "$VENV_DIR"' in text
     assert '"vllm==$VLLM_VERSION"' in text
+    # ninja cho FlashInfer JIT (cài kèm vllm, hoặc bổ sung cho venv cũ đã có)
+    assert '"vllm==$VLLM_VERSION" ninja' in text
+    assert 'pip install --python "$VENV_PY" ninja' in text
 
     from ocr.prompts import get_prompt
 

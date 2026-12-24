@@ -25,9 +25,15 @@ FORCE="${OCR_VLLM_FORCE:-0}"
 MARKER="$VENV_DIR/.ocr_vllm_version"
 VLLM_BIN="$VENV_DIR/bin/vllm"
 VENV_PY="$VENV_DIR/bin/python"
+NINJA_BIN="$VENV_DIR/bin/ninja"
 
 print_env() {
   echo "Môi trường vLLM: $VENV_DIR (vllm $VLLM_VERSION)"
+  if [ -x "$NINJA_BIN" ]; then
+    echo "  ninja: $NINJA_BIN"
+  else
+    echo "  ninja: chưa có"
+  fi
   "$VENV_PY" - <<'PY'
 import importlib.metadata as md
 import sys
@@ -59,18 +65,6 @@ if err is not None:
 PY
 }
 
-if [ "$FORCE" != "1" ] && [ -x "$VLLM_BIN" ] && [ -x "$VENV_PY" ] \
-   && [ "$(cat "$MARKER" 2>/dev/null || true)" = "$VLLM_VERSION" ]; then
-  print_env
-  exit 0
-fi
-
-if [ -e "$VENV_DIR" ]; then
-  echo "Xoá môi trường cũ ($VENV_DIR) để tạo lại với vllm==$VLLM_VERSION..."
-  rm -rf "$VENV_DIR"
-fi
-
-echo "Đang tạo venv $VENV_DIR (Python $PYTHON_VERSION) + cài vllm==$VLLM_VERSION (có thể mất 3-8 phút)..."
 PY_HOST="$(command -v python3 || command -v python || true)"
 if [ -z "$PY_HOST" ]; then
   echo "LỖI: không tìm thấy python3" >&2
@@ -87,17 +81,42 @@ if [ -z "$UV_BIN" ] && [ -x "$HOME/.local/bin/uv" ]; then
   UV_BIN="$HOME/.local/bin/uv"
 fi
 
+# ninja cần cho FlashInfer JIT compile (nếu có dùng); cũng bổ sung cho venv cũ đã tạo trước đây.
+install_extra_pkgs() {
+  if [ -n "$UV_BIN" ]; then
+    "$UV_BIN" pip install --python "$VENV_PY" ninja
+  else
+    "$VENV_PY" -m pip install -q ninja
+  fi
+}
+
+if [ "$FORCE" != "1" ] && [ -x "$VLLM_BIN" ] && [ -x "$VENV_PY" ] \
+   && [ "$(cat "$MARKER" 2>/dev/null || true)" = "$VLLM_VERSION" ]; then
+  if [ ! -x "$NINJA_BIN" ]; then
+    echo "Bổ sung ninja vào venv hiện có ($VENV_DIR)..."
+    install_extra_pkgs || echo "CẢNH BÁO: không cài được ninja (không bắt buộc khi đã tắt FlashInfer sampler)" >&2
+  fi
+  print_env
+  exit 0
+fi
+
+if [ -e "$VENV_DIR" ]; then
+  echo "Xoá môi trường cũ ($VENV_DIR) để tạo lại với vllm==$VLLM_VERSION..."
+  rm -rf "$VENV_DIR"
+fi
+
+echo "Đang tạo venv $VENV_DIR (Python $PYTHON_VERSION) + cài vllm==$VLLM_VERSION (có thể mất 3-8 phút)..."
 if [ -n "$UV_BIN" ]; then
   "$UV_BIN" venv --python "$PYTHON_VERSION" "$VENV_DIR"
   # --torch-backend=auto chọn wheel torch khớp CUDA driver hiện tại (Colab T4).
-  if ! "$UV_BIN" pip install --python "$VENV_PY" --torch-backend=auto "vllm==$VLLM_VERSION"; then
+  if ! "$UV_BIN" pip install --python "$VENV_PY" --torch-backend=auto "vllm==$VLLM_VERSION" ninja; then
     echo "Cài với --torch-backend=auto thất bại, thử lại với wheel torch mặc định..."
-    "$UV_BIN" pip install --python "$VENV_PY" "vllm==$VLLM_VERSION"
+    "$UV_BIN" pip install --python "$VENV_PY" "vllm==$VLLM_VERSION" ninja
   fi
 else
   "$PY_HOST" -m venv "$VENV_DIR"
   "$VENV_PY" -m pip install -q -U pip
-  "$VENV_PY" -m pip install -q "vllm==$VLLM_VERSION"
+  "$VENV_PY" -m pip install -q "vllm==$VLLM_VERSION" ninja
 fi
 
 if [ ! -x "$VLLM_BIN" ]; then

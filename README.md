@@ -115,6 +115,7 @@ Có thể chạy lại cell OCR bao nhiêu lần cũng được, kể cả khi k
 - **Không thấy GPU / T4**: kiểm tra `Runtime → Change runtime type`; Colab free đôi khi hết T4, thử lại sau.
 - **Chờ vLLM quá lâu**: lần đầu đang tải weights; xem log bằng `!tail -n 60 /content/vllm_server.log`.
 - **Thiếu VRAM (Qwen3-VL)**: giảm `--workers` trong cell A2 xuống `1`, hoặc dùng BLOCK B/F/G (model 0.8–0.9B rất nhẹ), hoặc `Runtime → Restart session` rồi chạy lại A1.
+- **Lỗi `FileNotFoundError: 'ninja'` / FlashInfer khi profile run (GPU T4)**: notebook đời cũ để vLLM tự chọn FlashInfer; trên T4 FlashInfer cần JIT-compile bằng `ninja`/`nvcc` nên lỗi. Notebook mới đã đặt `--attention-backend TRITON_ATTN` + `VLLM_USE_FLASHINFER_SAMPLER=0`; nếu tab Colab đang mở vẫn dùng cell cũ, thêm 2 tuỳ chọn đó vào args (hoặc mở lại notebook / chạy lại BLOCK 0 rồi chạy lại X1). Script venv hiện có cũng tự cài bổ sung `ninja` khi `ensure_vllm_env()` chạy lại (không cần tạo lại venv).
 - **Lỗi vLLM/transformers/torch**: json trong kernel không bị đổi; lỗi nằm trong venv `/content/ocr-vllm`. Thử `ensure_vllm_env(force=True)` (tạo lại venv) rồi chạy lại X1; nếu vẫn lỗi, xem 60 dòng cuối `/content/vllm_server.log` (có thể do model chưa hỗ trợ phiên bản vLLM đang dùng → đổi `OCR_VLLM_VERSION`).
 - **Nếu trước đây đã lỡ cài/ nâng cấp vllm thủ công vào kernel**: `Runtime → Restart session` để kernel sạch rồi chạy lại BLOCK 0; vLLM giờ chỉ nằm trong `/content/ocr-vllm`, không đụng `torch`/`transformers` của kernel.
 - **Trang có cảnh báo**: xem `warnings` trong `p0001.json`, dòng `cảnh báo` ở `status` hoặc `view_run(...)`; thường gặp khi output rỗng, bị cắt vì `max_tokens`, chỉ có ảnh/base64, thẻ HTML dở dang, bảng lệch cột. Với lỗi nặng (cắt/base64), chạy lại cell OCR với `"--force"` hoặc dùng model/run-id khác.
@@ -215,28 +216,28 @@ models:
 Lệnh `vllm serve` tương ứng (đã đóng gói trong notebook):
 
 ```bash
-# Qwen3-VL-8B INT4 (T4 dùng dtype half)
+# Qwen3-VL-8B INT4 (T4 dùng dtype half, Triton attention thay vì FlashInfer)
 vllm serve cyankiwi/Qwen3-VL-8B-Instruct-AWQ-4bit --served-model-name qwen3-vl-8b-int4 \
-  --dtype half --max-model-len 16384 --gpu-memory-utilization 0.90 \
+  --dtype half --attention-backend TRITON_ATTN --max-model-len 16384 --gpu-memory-utilization 0.90 \
   --limit-mm-per-prompt '{"image": 1}' --port 8000
 
 # PaddleOCR-VL 1.5
 vllm serve PaddlePaddle/PaddleOCR-VL-1.5 --served-model-name paddleocr-vl-1.5 \
-  --trust-remote-code --dtype half --max-model-len 16384 --max-num-batched-tokens 16384 \
+  --trust-remote-code --dtype half --attention-backend TRITON_ATTN --max-model-len 16384 --max-num-batched-tokens 16384 \
   --gpu-memory-utilization 0.90 --no-enable-prefix-caching --mm-processor-cache-gb 0 --port 8000
 
 # PaddleOCR-VL 1.8 (model card dùng vLLM 0.19.0)
 vllm serve PaddlePaddle/PaddleOCR-VL-1.8 --served-model-name paddleocr-vl-1.8 \
-  --trust-remote-code --dtype half --max-model-len 16384 --max-num-batched-tokens 16384 \
+  --trust-remote-code --dtype half --attention-backend TRITON_ATTN --max-model-len 16384 --max-num-batched-tokens 16384 \
   --gpu-memory-utilization 0.90 --no-enable-prefix-caching --mm-processor-cache-gb 0 --port 8000
 
 # OvisOCR3 (model card yêu cầu vLLM 0.22.1)
 vllm serve ATH-MaaS/OvisOCR3 --served-model-name ovisocr3 \
-  --trust-remote-code --dtype half --max-model-len 16384 --gpu-memory-utilization 0.80 \
+  --trust-remote-code --dtype half --attention-backend TRITON_ATTN --max-model-len 16384 --gpu-memory-utilization 0.80 \
   --limit-mm-per-prompt '{"image": 1}' --gdn-prefill-backend triton --port 8000
 ```
 
-> Notebook dùng **một venv vLLM duy nhất** (`/content/ocr-vllm`) với `vllm==0.22.1` cho mọi block (OvisOCR3 yêu cầu 0.22.1; vLLM 0.22.1 hỗ trợ cả `PaddleOCRVLForConditionalGeneration`, `Qwen3VLForConditionalGeneration`, `Qwen3_5ForConditionalGeneration`). Nếu cần thử bản khác (ví dụ 0.19.0 cho PaddleOCR-VL 1.8), đặt `OCR_VLLM_VERSION` rồi chạy `ensure_vllm_env(force=True)` — không cài chồng vào kernel. Khi benchmark trên GPU khác T4 có thể bỏ `--dtype half` để dùng bfloat16 gốc.
+> Notebook dùng **một venv vLLM duy nhất** (`/content/ocr-vllm`) với `vllm==0.22.1` cho mọi block (OvisOCR3 yêu cầu 0.22.1; vLLM 0.22.1 hỗ trợ cả `PaddleOCRVLForConditionalGeneration`, `Qwen3VLForConditionalGeneration`, `Qwen3_5ForConditionalGeneration`). Với T4 (compute capability 7.5) notebook đặt `--attention-backend TRITON_ATTN` và `VLLM_USE_FLASHINFER_SAMPLER=0` để tránh FlashInfer JIT-compile (cần `nvcc`/`ninja`, dễ lỗi `FileNotFoundError: 'ninja'` khi profile run); script venv cài thêm gói `ninja` và `start_vllm` thêm `/content/ocr-vllm/bin` vào `PATH`. Nếu cần thử bản khác (ví dụ 0.19.0 cho PaddleOCR-VL 1.8), đặt `OCR_VLLM_VERSION` rồi chạy `ensure_vllm_env(force=True)` — không cài chồng vào kernel. Khi benchmark trên GPU khác T4 có thể bỏ `--dtype half` và `--attention-backend TRITON_ATTN` để dùng bfloat16/FlashInfer/FA mặc định.
 
 ## Benchmark chọn model theo loại trang
 
